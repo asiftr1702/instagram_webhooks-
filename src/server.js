@@ -13,8 +13,15 @@ const META_GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION;
 const META_GRAPH_API_BASE_URL = (
     process.env.META_GRAPH_API_BASE_URL || "https://graph.facebook.com"
 ).replace(/\/$/, "");
+const AI_PROVIDER = (process.env.AI_PROVIDER || "openai").trim().toLowerCase();
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
+const OLLAMA_URL = (process.env.OLLAMA_URL || "http://localhost:11434").replace(/\/$/, "");
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.2";
+const AI_SYSTEM_PROMPT =
+    "You are a helpful assistant replying to an Instagram direct message. " +
+    "Be friendly, concise, and conversational. Use only information you know; " +
+    "if you do not know something, ask a brief clarifying question. Keep the reply under 1000 characters.";
 
 // Keep the original request body for signature validation.
 app.use(
@@ -146,6 +153,27 @@ async function processInstagramWebhook(payload) {
 }
 
 async function generateReply(messageText) {
+    let reply;
+
+    switch (AI_PROVIDER) {
+        case "openai":
+            reply = await generateOpenAIReply(messageText);
+            break;
+        case "ollama":
+            reply = await generateOllamaReply(messageText);
+            break;
+        default:
+            throw new Error(`Unsupported AI_PROVIDER "${AI_PROVIDER}". Use "openai" or "ollama".`);
+    }
+
+    if (!reply) {
+        throw new Error(`${AI_PROVIDER} returned an empty reply.`);
+    }
+
+    return Array.from(reply).slice(0, 1000).join("");
+}
+
+async function generateOpenAIReply(messageText) {
     if (!OPENAI_API_KEY) {
         throw new Error("OPENAI_API_KEY is not configured.");
     }
@@ -160,13 +188,7 @@ async function generateReply(messageText) {
         body: JSON.stringify({
             model: OPENAI_MODEL,
             messages: [
-                {
-                    role: "system",
-                    content:
-                        "You are a helpful assistant replying to an Instagram direct message. " +
-                        "Be friendly, concise, and conversational. Use only information you know; " +
-                        "if you do not know something, ask a brief clarifying question. Keep the reply under 1000 characters."
-                },
+                { role: "system", content: AI_SYSTEM_PROMPT },
                 { role: "user", content: messageText }
             ]
         })
@@ -177,13 +199,42 @@ async function generateReply(messageText) {
     }
 
     const result = await response.json();
-    const reply = result.choices?.[0]?.message?.content?.trim();
+    const reply = result.choices?.[0]?.message?.content;
 
-    if (!reply) {
+    if (typeof reply !== "string" || !reply.trim()) {
         throw new Error("OpenAI API returned an empty reply.");
     }
 
-    return Array.from(reply).slice(0, 1000).join("");
+    return reply.trim();
+}
+
+async function generateOllamaReply(messageText) {
+    const response = await fetch(`${OLLAMA_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({
+            model: OLLAMA_MODEL,
+            stream: false,
+            messages: [
+                { role: "system", content: AI_SYSTEM_PROMPT },
+                { role: "user", content: messageText }
+            ]
+        })
+    });
+
+    if (!response.ok) {
+        throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
+    }
+
+    const result = await response.json();
+    const reply = result.message?.content;
+
+    if (typeof reply !== "string" || !reply.trim()) {
+        throw new Error("Ollama returned an empty reply.");
+    }
+
+    return reply.trim();
 }
 
 async function sendInstagramReply(accountId, recipientId, text) {
@@ -219,5 +270,6 @@ async function sendInstagramReply(accountId, recipientId, text) {
 
 app.listen(PORT, () => {
     console.log(`Instagram Webhook Server running on port ${PORT}`);
+    console.log(`AI provider: ${AI_PROVIDER}`);
     console.log(`Webhook URL: http://localhost:${PORT}/webhook/instagram`);
 });
