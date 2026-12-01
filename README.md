@@ -1,8 +1,8 @@
 # Instagram Webhook Auto-Replies
 
-This server sends an automatic fixed reply to incoming Instagram text DMs
-through the Instagram Messaging API. AI reply code for OpenAI and Ollama is
-retained but commented out in `src/server.js`.
+This server replies to incoming Instagram text DMs using OpenRouter's
+OpenAI-compatible chat completions API, then sends the answer through the
+Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
 
 ## Setup
 
@@ -12,16 +12,21 @@ retained but commented out in `src/server.js`.
    version (for example, replace the placeholder with `vXX.0`). The example
    uses `https://graph.facebook.com`; if your app uses Instagram Login, set
    `META_GRAPH_API_BASE_URL=https://graph.instagram.com`.
-3. Configure your Meta app's Instagram Messaging API and subscribe its webhook
+3. Set `OPENROUTER_API_KEY` in `.env` for local runs. On Render, add it in the
+   service's Environment settings. Set `AI_PROVIDER=openrouter` and
+   `OPENROUTER_MODEL=openrouter/free` to let OpenRouter choose an available free
+   model. You can set `AI_PROVIDER=static` to use the fixed reply instead. Free
+   model availability and limits are determined by OpenRouter.
+4. Configure your Meta app's Instagram Messaging API and subscribe its webhook
    to message events. The Instagram account must meet Meta's messaging
    requirements, and the access token must have the messaging permission
    required by the login method you configured.
-4. Start the server:
+5. Start the server:
 
    ```sh
    npm start
    ```
 
-Incoming text DMs receive the fixed reply configured by `AUTO_REPLY_TEXT` in
-`src/server.js`. Echoes, non-text events, and messages from the Instagram
-account itself are ignored. Instagram API errors are written to the server log.
+Incoming text DMs are sent to the selected reply provider. Echoes, non-text
+events, and messages from the Instagram account itself are ignored. OpenRouter
+or Instagram API errors are written to the server log.

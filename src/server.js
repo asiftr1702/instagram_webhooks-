@@ -13,6 +13,9 @@ const META_GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION;
 const META_GRAPH_API_BASE_URL = (
     process.env.META_GRAPH_API_BASE_URL || "https://graph.facebook.com"
 ).replace(/\/$/, "");
+const AI_PROVIDER = (process.env.AI_PROVIDER || "openrouter").trim().toLowerCase();
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
 const AUTO_REPLY_TEXT = "Thanks for your message! We’ll get back to you soon.";
 
 /*
@@ -137,7 +140,8 @@ async function processInstagramWebhook(payload) {
                 });
 
                 try {
-                    await sendInstagramReply(entry.id, message.sender.id, AUTO_REPLY_TEXT);
+                    const reply = await generateReply(message.message.text);
+                    await sendInstagramReply(entry.id, message.sender.id, reply);
                     console.log("Instagram DM reply sent.");
                 } catch (error) {
                     console.error(`Could not reply to Instagram sender ${message.sender.id}:`, error);
@@ -153,6 +157,60 @@ async function processInstagramWebhook(payload) {
             });
         }
     }
+}
+
+async function generateReply(messageText) {
+    switch (AI_PROVIDER) {
+        case "openrouter":
+            return generateOpenRouterReply(messageText);
+        case "static":
+            return AUTO_REPLY_TEXT;
+        default:
+            throw new Error(`Unsupported AI_PROVIDER "${AI_PROVIDER}". Use "openrouter" or "static".`);
+    }
+}
+
+async function generateOpenRouterReply(messageText) {
+    if (!OPENROUTER_API_KEY) {
+        throw new Error("OPENROUTER_API_KEY is not configured.");
+    }
+
+    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+            "Content-Type": "application/json",
+            "X-Title": "Instagram DM Auto-Reply"
+        },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({
+            model: OPENROUTER_MODEL,
+            messages: [
+                {
+                    role: "system",
+                    content:
+                        "You are a helpful assistant replying to an Instagram direct message. " +
+                        "Answer the sender's question directly and accurately. Be friendly and concise. " +
+                        "If you do not know the answer, say so and ask a brief clarifying question. " +
+                        "Keep your reply under 1000 characters."
+                },
+                { role: "user", content: messageText }
+            ]
+        })
+    });
+
+    if (!response.ok) {
+        throw new Error(`OpenRouter request failed (${response.status}): ${await response.text()}`);
+    }
+
+    const result = await response.json();
+    const reply = result.choices?.[0]?.message?.content;
+
+    if (typeof reply !== "string" || !reply.trim()) {
+        throw new Error("OpenRouter returned an empty reply.");
+    }
+
+    return Array.from(reply.trim()).slice(0, 1000).join("");
 }
 
 /*
