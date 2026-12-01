@@ -167,11 +167,18 @@ async function processInstagramWebhook(payload) {
                 }
 
                 let reply;
+                let productSearchTerms = "";
                 try {
-                    reply = await generateReply(messageText, imageUrls);
+                    const generated = await generateReply(messageText, imageUrls);
+                    reply = generated.reply;
+                    productSearchTerms = generated.productSearchTerms;
                 } catch (error) {
                     console.error(`Could not generate an AI reply for Instagram sender ${message.sender.id}:`, error);
                     reply = imageUrls.length > 0 ? IMAGE_ERROR_REPLY : REPLY_ERROR_TEXT;
+                }
+
+                if (productSearchTerms) {
+                    reply = appendLink(reply, "Search Myntra", createMyntraSearchUrl(productSearchTerms));
                 }
 
                 try {
@@ -198,7 +205,7 @@ async function generateReply(messageText, imageUrls = []) {
         case "openrouter":
             return generateOpenRouterReply(messageText, imageUrls);
         case "static":
-            return AUTO_REPLY_TEXT;
+            return { reply: AUTO_REPLY_TEXT, productSearchTerms: "" };
         default:
             throw new Error(`Unsupported AI_PROVIDER "${AI_PROVIDER}". Use "openrouter" or "static".`);
     }
@@ -234,7 +241,13 @@ async function generateOpenRouterReply(messageText, imageUrls) {
                     "When images are attached, describe only what is visible and answer questions " +
                     "about the image without guessing hidden details. " +
                     "If you do not know the answer, say so and ask a brief clarifying question. " +
-                    "Keep your reply under 1000 characters."
+                    (imageUrls.length
+                        ? "For image messages, return only a JSON object with string fields " +
+                          '"reply" and "productSearchTerms". Put the image description and answer in ' +
+                          '"reply". Put concise product keywords based only on visible details in ' +
+                          '"productSearchTerms"; use an empty string if no product is identifiable. ' +
+                          "Do not claim an exact match from the image."
+                        : "Keep your reply under 1000 characters.")
             },
             { role: "user", content: userContent }
         ]
@@ -275,7 +288,60 @@ async function generateOpenRouterReply(messageText, imageUrls) {
         throw new Error("OpenRouter returned an empty reply.");
     }
 
-    return Array.from(reply.trim()).slice(0, 1000).join("");
+    if (imageUrls.length) {
+        return parseImageAnalysis(reply.trim());
+    }
+
+    return { reply: Array.from(reply.trim()).slice(0, 1000).join(""), productSearchTerms: "" };
+}
+
+function parseImageAnalysis(responseText) {
+    let parsed;
+
+    try {
+        const start = responseText.indexOf("{");
+        const end = responseText.lastIndexOf("}");
+        if (start < 0 || end <= start) {
+            throw new Error("No JSON object in response.");
+        }
+        parsed = JSON.parse(responseText.slice(start, end + 1));
+    } catch (error) {
+        const replyMatch = responseText.match(
+            /(?:^|\n)\s*REPLY:\s*([\s\S]*?)(?=\n\s*PRODUCT_SEARCH_TERMS:|$)/i
+        );
+        const termsMatch = responseText.match(/(?:^|\n)\s*PRODUCT_SEARCH_TERMS:\s*(.+)$/im);
+        if (replyMatch) {
+            return {
+                reply: Array.from(replyMatch[1].trim()).slice(0, 1000).join(""),
+                productSearchTerms: (termsMatch?.[1] || "").trim().slice(0, 100)
+            };
+        }
+        return {
+            reply: Array.from(responseText.trim()).slice(0, 1000).join(""),
+            productSearchTerms: ""
+        };
+    }
+
+    return {
+        reply:
+            typeof parsed.reply === "string" && parsed.reply.trim()
+                ? Array.from(parsed.reply.trim()).slice(0, 1000).join("")
+                : Array.from(responseText).slice(0, 1000).join(""),
+        productSearchTerms:
+            typeof parsed.productSearchTerms === "string"
+                ? parsed.productSearchTerms.replace(/\s+/g, " ").trim().slice(0, 100)
+                : ""
+    };
+}
+
+function createMyntraSearchUrl(searchTerms) {
+    return `https://www.myntra.com/search?q=${encodeURIComponent(searchTerms.slice(0, 100))}`;
+}
+
+function appendLink(reply, label, url) {
+    const formattedSuffix = `\n\n${label}:\n${url}`;
+    const replyBudget = Math.max(0, 1000 - Array.from(formattedSuffix).length);
+    return `${Array.from(reply).slice(0, replyBudget).join("")}${formattedSuffix}`;
 }
 
 async function fetchInstagramImageDataUrl(imageUrl) {
