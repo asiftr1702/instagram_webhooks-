@@ -17,6 +17,11 @@ const AI_PROVIDER = (process.env.AI_PROVIDER || "openrouter").trim().toLowerCase
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
 const AUTO_REPLY_TEXT = "Thanks for your message! We’ll get back to you soon.";
+const IMAGE_ERROR_REPLY =
+    "Sorry, I couldn't analyze that image right now. Please try sending it again in a little while.";
+const REPLY_ERROR_TEXT = "Sorry, I couldn't generate a reply just now. Please try again shortly.";
+const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_HOSTS = ["cdninstagram.com", "fbcdn.net", "fbsbx.com", "instagram.com"];
 
 /*
 const AI_PROVIDER = (process.env.AI_PROVIDER || "openai").trim().toLowerCase();
@@ -149,6 +154,11 @@ async function processInstagramWebhook(payload) {
 
                 if (!messageText && imageUrls.length === 0) {
                     console.error("Cannot reply: image attachment has no usable HTTPS URL.");
+                    try {
+                        await sendInstagramReply(entry.id, message.sender.id, IMAGE_ERROR_REPLY);
+                    } catch (error) {
+                        console.error(`Could not send fallback reply to Instagram sender ${message.sender.id}:`, error);
+                    }
                     continue;
                 }
 
@@ -156,8 +166,15 @@ async function processInstagramWebhook(payload) {
                     console.warn("Some Instagram image attachments had no usable HTTPS URL.");
                 }
 
+                let reply;
                 try {
-                    const reply = await generateReply(messageText, imageUrls);
+                    reply = await generateReply(messageText, imageUrls);
+                } catch (error) {
+                    console.error(`Could not generate an AI reply for Instagram sender ${message.sender.id}:`, error);
+                    reply = imageUrls.length > 0 ? IMAGE_ERROR_REPLY : REPLY_ERROR_TEXT;
+                }
+
+                try {
                     await sendInstagramReply(entry.id, message.sender.id, reply);
                     console.log("Instagram DM reply sent.");
                 } catch (error) {
@@ -192,47 +209,63 @@ async function generateOpenRouterReply(messageText, imageUrls) {
         throw new Error("OPENROUTER_API_KEY is not configured.");
     }
 
+    const imageDataUrls = await Promise.all(imageUrls.map(fetchInstagramImageDataUrl));
     const userContent = imageUrls.length
         ? [
               {
                   type: "text",
                   text: messageText || "Please describe the attached image(s)."
               },
-              ...imageUrls.map(url => ({
+              ...imageDataUrls.map(url => ({
                   type: "image_url",
                   image_url: { url }
               }))
           ]
         : messageText;
 
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-            Authorization: `Bearer ${OPENROUTER_API_KEY}`,
-            "Content-Type": "application/json",
-            "X-Title": "Instagram DM Auto-Reply"
-        },
-        signal: AbortSignal.timeout(60000),
-        body: JSON.stringify({
-            model: OPENROUTER_MODEL,
-            messages: [
-                {
-                    role: "system",
-                    content:
-                        "You are a helpful assistant replying to an Instagram direct message. " +
-                        "Answer the sender's question directly and accurately. Be friendly and concise. " +
-                        "When images are attached, describe only what is visible and answer questions " +
-                        "about the image without guessing hidden details. " +
-                        "If you do not know the answer, say so and ask a brief clarifying question. " +
-                        "Keep your reply under 1000 characters."
-                },
-                { role: "user", content: userContent }
-            ]
-        })
-    });
+    const requestBody = {
+        model: OPENROUTER_MODEL,
+        messages: [
+            {
+                role: "system",
+                content:
+                    "You are a helpful assistant replying to an Instagram direct message. " +
+                    "Answer the sender's question directly and accurately. Be friendly and concise. " +
+                    "When images are attached, describe only what is visible and answer questions " +
+                    "about the image without guessing hidden details. " +
+                    "If you do not know the answer, say so and ask a brief clarifying question. " +
+                    "Keep your reply under 1000 characters."
+            },
+            { role: "user", content: userContent }
+        ]
+    };
 
-    if (!response.ok) {
-        throw new Error(`OpenRouter request failed (${response.status}): ${await response.text()}`);
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+                "Content-Type": "application/json",
+                "X-Title": "Instagram DM Auto-Reply"
+            },
+            signal: AbortSignal.timeout(60000),
+            body: JSON.stringify(requestBody)
+        });
+
+        if (response.ok) {
+            break;
+        }
+
+        const errorDetails = await response.text();
+        const retryableStatus = [422, 429, 502, 503, 504].includes(response.status);
+        if (attempt === 0 && retryableStatus) {
+            console.warn(`OpenRouter returned ${response.status}; retrying once.`);
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            continue;
+        }
+
+        throw new Error(`OpenRouter request failed (${response.status}): ${errorDetails}`);
     }
 
     const result = await response.json();
@@ -243,6 +276,72 @@ async function generateOpenRouterReply(messageText, imageUrls) {
     }
 
     return Array.from(reply.trim()).slice(0, 1000).join("");
+}
+
+async function fetchInstagramImageDataUrl(imageUrl) {
+    let url = new URL(imageUrl);
+
+    for (let redirectCount = 0; redirectCount <= 3; redirectCount++) {
+        const allowedHost = ALLOWED_IMAGE_HOSTS.some(
+            host => url.hostname === host || url.hostname.endsWith(`.${host}`)
+        );
+        if (url.protocol !== "https:" || !allowedHost || url.username || url.password) {
+            throw new Error("Instagram image URL is not from an allowed HTTPS host.");
+        }
+
+        const response = await fetch(url, {
+            redirect: "manual",
+            signal: AbortSignal.timeout(15000)
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get("location");
+            if (!location) {
+                throw new Error("Instagram image redirect did not include a location.");
+            }
+            url = new URL(location, url);
+            continue;
+        }
+
+        if (!response.ok) {
+            throw new Error(`Instagram image download failed (${response.status}).`);
+        }
+
+        const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+        if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(contentType)) {
+            throw new Error(`Instagram image has unsupported content type "${contentType}".`);
+        }
+
+        const contentLength = Number(response.headers.get("content-length"));
+        if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_SIZE_BYTES) {
+            throw new Error("Instagram image exceeds the 10 MB size limit.");
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+            throw new Error("Instagram image response had no body.");
+        }
+
+        const chunks = [];
+        let totalBytes = 0;
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+                break;
+            }
+
+            totalBytes += value.byteLength;
+            if (totalBytes > MAX_IMAGE_SIZE_BYTES) {
+                await reader.cancel();
+                throw new Error("Instagram image exceeds the 10 MB size limit.");
+            }
+            chunks.push(Buffer.from(value));
+        }
+
+        return `data:${contentType};base64,${Buffer.concat(chunks).toString("base64")}`;
+    }
+
+    throw new Error("Instagram image redirected too many times.");
 }
 
 /*

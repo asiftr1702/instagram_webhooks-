@@ -27,6 +27,8 @@ Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
    npm start
    ```
 
-Incoming text and image DMs are sent to the selected reply provider. Echoes,
-unsupported attachments, and messages from the Instagram account itself are
-ignored. OpenRouter or Instagram API errors are written to the server log.
+Incoming text and image DMs are sent to the selected reply provider. Instagram
+images are downloaded from Meta's CDN and sent to OpenRouter as image data.
+OpenRouter is retried once on transient upstream failures; if analysis still
+fails, the sender receives a brief retry message. Echoes, unsupported
+attachments, and messages from the Instagram account itself are ignored.
