@@ -122,14 +122,22 @@ async function processInstagramWebhook(payload) {
 
         // Process messaging events
         for (const message of entry.messaging || []) {
+            const incomingMessage = message.message;
+            const messageText =
+                typeof incomingMessage?.text === "string" ? incomingMessage.text.trim() : "";
+            const imageAttachments = Array.isArray(incomingMessage?.attachments)
+                ? incomingMessage.attachments.filter(attachment => attachment?.type === "image")
+                : [];
+            const imageUrls = imageAttachments
+                .map(attachment => attachment?.payload?.url)
+                .filter(url => typeof url === "string" && /^https:\/\//i.test(url));
 
             if (
-                message.message &&
-                typeof message.message.text === "string" &&
-                message.message.text.trim() &&
-                !message.message.is_echo &&
+                incomingMessage &&
+                !incomingMessage.is_echo &&
                 message.sender?.id &&
-                message.sender.id !== entry.id
+                message.sender.id !== entry.id &&
+                (messageText || imageAttachments.length > 0)
             ) {
                 console.log("New Instagram Message:");
 
@@ -139,8 +147,17 @@ async function processInstagramWebhook(payload) {
                     timestamp: message.timestamp
                 });
 
+                if (!messageText && imageUrls.length === 0) {
+                    console.error("Cannot reply: image attachment has no usable HTTPS URL.");
+                    continue;
+                }
+
+                if (imageUrls.length < imageAttachments.length) {
+                    console.warn("Some Instagram image attachments had no usable HTTPS URL.");
+                }
+
                 try {
-                    const reply = await generateReply(message.message.text);
+                    const reply = await generateReply(messageText, imageUrls);
                     await sendInstagramReply(entry.id, message.sender.id, reply);
                     console.log("Instagram DM reply sent.");
                 } catch (error) {
@@ -159,10 +176,10 @@ async function processInstagramWebhook(payload) {
     }
 }
 
-async function generateReply(messageText) {
+async function generateReply(messageText, imageUrls = []) {
     switch (AI_PROVIDER) {
         case "openrouter":
-            return generateOpenRouterReply(messageText);
+            return generateOpenRouterReply(messageText, imageUrls);
         case "static":
             return AUTO_REPLY_TEXT;
         default:
@@ -170,10 +187,23 @@ async function generateReply(messageText) {
     }
 }
 
-async function generateOpenRouterReply(messageText) {
+async function generateOpenRouterReply(messageText, imageUrls) {
     if (!OPENROUTER_API_KEY) {
         throw new Error("OPENROUTER_API_KEY is not configured.");
     }
+
+    const userContent = imageUrls.length
+        ? [
+              {
+                  type: "text",
+                  text: messageText || "Please describe the attached image(s)."
+              },
+              ...imageUrls.map(url => ({
+                  type: "image_url",
+                  image_url: { url }
+              }))
+          ]
+        : messageText;
 
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -191,10 +221,12 @@ async function generateOpenRouterReply(messageText) {
                     content:
                         "You are a helpful assistant replying to an Instagram direct message. " +
                         "Answer the sender's question directly and accurately. Be friendly and concise. " +
+                        "When images are attached, describe only what is visible and answer questions " +
+                        "about the image without guessing hidden details. " +
                         "If you do not know the answer, say so and ask a brief clarifying question. " +
                         "Keep your reply under 1000 characters."
                 },
-                { role: "user", content: messageText }
+                { role: "user", content: userContent }
             ]
         })
     });

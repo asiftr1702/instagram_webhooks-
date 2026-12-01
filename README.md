@@ -1,6 +1,6 @@
 # Instagram Webhook Auto-Replies
 
-This server replies to incoming Instagram text DMs using OpenRouter's
+This server replies to incoming Instagram text and image DMs using OpenRouter's
 OpenAI-compatible chat completions API, then sends the answer through the
 Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
 
@@ -27,6 +27,6 @@ Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
    npm start
    ```
 
-Incoming text DMs are sent to the selected reply provider. Echoes, non-text
-events, and messages from the Instagram account itself are ignored. OpenRouter
-or Instagram API errors are written to the server log.
+Incoming text and image DMs are sent to the selected reply provider. Echoes,
+unsupported attachments, and messages from the Instagram account itself are
+ignored. OpenRouter or Instagram API errors are written to the server log.
