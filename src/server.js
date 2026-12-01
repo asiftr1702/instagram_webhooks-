@@ -334,7 +334,7 @@ function parseImageAnalysis(responseText) {
 }
 
 function createMyntraSearchUrl(searchTerms) {
-    return `https://www.myntra.com/search?q=${encodeURIComponent(searchTerms.slice(0, 100))}`;
+    return `https://www.myntra.com/search?rawQuery=${encodeURIComponent(searchTerms.slice(0, 100))}`;
 }
 
 async function fetchInstagramImageDataUrl(imageUrl) {
