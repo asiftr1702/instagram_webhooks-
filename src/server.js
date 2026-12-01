@@ -8,6 +8,13 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const VERIFY_TOKEN = process.env.INSTAGRAM_VERIFY_TOKEN;
 const APP_SECRET = process.env.INSTAGRAM_APP_SECRET;
+const INSTAGRAM_ACCESS_TOKEN = process.env.INSTAGRAM_ACCESS_TOKEN;
+const META_GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION;
+const META_GRAPH_API_BASE_URL = (
+    process.env.META_GRAPH_API_BASE_URL || "https://graph.facebook.com"
+).replace(/\/$/, "");
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
 
 // Keep the original request body for signature validation.
 app.use(
@@ -81,7 +88,6 @@ app.post("/webhook/instagram", (req, res) => {
     res.sendStatus(200);
 
     console.log("\nInstagram Webhook Received");
-    console.log(JSON.stringify(payload, null, 2));
 
     // Process events asynchronously
     processInstagramWebhook(payload).catch(error => {
@@ -103,17 +109,29 @@ async function processInstagramWebhook(payload) {
         // Process messaging events
         for (const message of entry.messaging || []) {
 
-            if (message.message) {
+            if (
+                message.message &&
+                typeof message.message.text === "string" &&
+                message.message.text.trim() &&
+                !message.message.is_echo &&
+                message.sender?.id &&
+                message.sender.id !== entry.id
+            ) {
                 console.log("New Instagram Message:");
 
                 console.log({
                     senderId: message.sender?.id,
                     recipientId: message.recipient?.id,
-                    message: message.message.text,
                     timestamp: message.timestamp
                 });
 
-                // TODO: Add automatic Instagram DM reply here.
+                try {
+                    const reply = await generateReply(message.message.text);
+                    await sendInstagramReply(entry.id, message.sender.id, reply);
+                    console.log("Instagram DM reply sent.");
+                } catch (error) {
+                    console.error(`Could not reply to Instagram sender ${message.sender.id}:`, error);
+                }
             }
         }
 
@@ -124,6 +142,78 @@ async function processInstagramWebhook(payload) {
                 value: change.value
             });
         }
+    }
+}
+
+async function generateReply(messageText) {
+    if (!OPENAI_API_KEY) {
+        throw new Error("OPENAI_API_KEY is not configured.");
+    }
+
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${OPENAI_API_KEY}`,
+            "Content-Type": "application/json"
+        },
+        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({
+            model: OPENAI_MODEL,
+            messages: [
+                {
+                    role: "system",
+                    content:
+                        "You are a helpful assistant replying to an Instagram direct message. " +
+                        "Be friendly, concise, and conversational. Use only information you know; " +
+                        "if you do not know something, ask a brief clarifying question. Keep the reply under 1000 characters."
+                },
+                { role: "user", content: messageText }
+            ]
+        })
+    });
+
+    if (!response.ok) {
+        throw new Error(`OpenAI API request failed (${response.status}): ${await response.text()}`);
+    }
+
+    const result = await response.json();
+    const reply = result.choices?.[0]?.message?.content?.trim();
+
+    if (!reply) {
+        throw new Error("OpenAI API returned an empty reply.");
+    }
+
+    return Array.from(reply).slice(0, 1000).join("");
+}
+
+async function sendInstagramReply(accountId, recipientId, text) {
+    if (!INSTAGRAM_ACCESS_TOKEN) {
+        throw new Error("INSTAGRAM_ACCESS_TOKEN is not configured.");
+    }
+
+    if (!META_GRAPH_API_VERSION || !/^v\d+\.\d+$/.test(META_GRAPH_API_VERSION)) {
+        throw new Error("Set META_GRAPH_API_VERSION to a currently supported Meta Graph API version.");
+    }
+
+    const response = await fetch(
+        `${META_GRAPH_API_BASE_URL}/${META_GRAPH_API_VERSION}/${encodeURIComponent(accountId)}/messages`,
+        {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${INSTAGRAM_ACCESS_TOKEN}`,
+                "Content-Type": "application/json"
+            },
+            signal: AbortSignal.timeout(30000),
+            body: JSON.stringify({
+                recipient: { id: recipientId },
+                message: { text }
+            })
+        }
+    );
+
+    if (!response.ok) {
+        const errorDetails = await response.text();
+        throw new Error(`Instagram message request failed (${response.status}): ${errorDetails}`);
     }
 }
 
