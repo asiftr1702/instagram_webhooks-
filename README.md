@@ -1,8 +1,8 @@
 # Instagram Webhook Auto-Replies
 
-This server replies to incoming Instagram text and image DMs using OpenRouter's
-OpenAI-compatible chat completions API, then sends the answer through the
-Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
+This server replies to incoming Instagram text and image DMs using Google AI
+Studio's Gemini API, then sends the answer through the Instagram Messaging API.
+OpenRouter is available as an alternative provider.
 
 ## Setup
 
@@ -12,11 +12,13 @@ Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
    version (for example, replace the placeholder with `vXX.0`). The example
    uses `https://graph.facebook.com`; if your app uses Instagram Login, set
    `META_GRAPH_API_BASE_URL=https://graph.instagram.com`.
-3. Set `OPENROUTER_API_KEY` in `.env` for local runs. On Render, add it in the
-   service's Environment settings. Set `AI_PROVIDER=openrouter` and
-   `OPENROUTER_MODEL=openrouter/free` to let OpenRouter choose an available free
-   model. You can set `AI_PROVIDER=static` to use the fixed reply instead. Free
-   model availability and limits are determined by OpenRouter.
+3. Create a Google AI Studio API key and set `GOOGLE_AI_STUDIO_API_KEY` in
+   `.env` for local runs or in Render's Environment settings. Set
+   `AI_PROVIDER=google_ai_studio`; the default model is `gemini-3.8-flash` and
+   can be changed with `GOOGLE_AI_STUDIO_MODEL`. You can use
+   `AI_PROVIDER=openrouter` with its corresponding API key and model as an
+   alternative, or `AI_PROVIDER=static` for a fixed reply. API access and
+   usage limits depend on Google's current plan and availability.
 4. Image replies include a Myntra search URL in the message and a clickable
    **Shop on Myntra** button, based on product keywords inferred from the image.
    The URL is sent as plain text (Instagram may linkify it automatically); the
@@ -32,8 +34,9 @@ Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
    npm start
    ```
 
-Incoming text and image DMs are sent to the selected reply provider. Instagram
-images are downloaded from Meta's CDN and sent to OpenRouter as image data.
-OpenRouter is retried once on transient upstream failures; if analysis still
-fails, the sender receives a brief retry message. Echoes, unsupported
-attachments, and messages from the Instagram account itself are ignored.
+Incoming text and image DMs are sent to the selected reply provider. With
+Google AI Studio selected, Instagram images are downloaded from Meta's CDN and
+sent to Gemini as inline image data. Transient upstream failures are retried
+once; if analysis still fails, the sender receives a brief retry message.
+Echoes, unsupported attachments, and messages from the Instagram account
+itself are ignored.

@@ -13,7 +13,9 @@ const META_GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION;
 const META_GRAPH_API_BASE_URL = (
     process.env.META_GRAPH_API_BASE_URL || "https://graph.facebook.com"
 ).replace(/\/$/, "");
-const AI_PROVIDER = (process.env.AI_PROVIDER || "openrouter").trim().toLowerCase();
+const AI_PROVIDER = (process.env.AI_PROVIDER || "google_ai_studio").trim().toLowerCase();
+const GOOGLE_AI_STUDIO_API_KEY = process.env.GOOGLE_AI_STUDIO_API_KEY;
+const GOOGLE_AI_STUDIO_MODEL = process.env.GOOGLE_AI_STUDIO_MODEL || "gemini-3.8-flash";
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
 const AUTO_REPLY_TEXT = "Thanks for your message! We’ll get back to you soon.";
@@ -201,13 +203,110 @@ async function processInstagramWebhook(payload) {
 
 async function generateReply(messageText, imageUrls = []) {
     switch (AI_PROVIDER) {
+        case "google_ai_studio":
+            return generateGoogleAIStudioReply(messageText, imageUrls);
         case "openrouter":
             return generateOpenRouterReply(messageText, imageUrls);
         case "static":
             return { reply: AUTO_REPLY_TEXT, productSearchTerms: "" };
         default:
-            throw new Error(`Unsupported AI_PROVIDER "${AI_PROVIDER}". Use "openrouter" or "static".`);
+            throw new Error(
+                `Unsupported AI_PROVIDER "${AI_PROVIDER}". Use "google_ai_studio", "openrouter", or "static".`
+            );
     }
+}
+
+async function generateGoogleAIStudioReply(messageText, imageUrls) {
+    if (!GOOGLE_AI_STUDIO_API_KEY) {
+        throw new Error("GOOGLE_AI_STUDIO_API_KEY is not configured.");
+    }
+
+    const imageDataUrls = await Promise.all(imageUrls.map(fetchInstagramImageDataUrl));
+    const userParts = [
+        {
+            text: messageText || "Please describe the attached image(s)."
+        },
+        ...imageDataUrls.map(dataUrl => {
+            const match = dataUrl.match(/^data:(image\/[^;]+);base64,([A-Za-z0-9+/=]+)$/);
+            if (!match) {
+                throw new Error("Could not prepare an Instagram image for Google AI Studio.");
+            }
+            return { inlineData: { mimeType: match[1], data: match[2] } };
+        })
+    ];
+    const requestBody = {
+        systemInstruction: {
+            parts: [
+                {
+                    text:
+                        "You are a helpful assistant replying to an Instagram direct message. " +
+                        "Answer the sender's question directly and accurately. Be friendly and concise. " +
+                        "When images are attached, describe only what is visible and answer questions " +
+                        "about the image without guessing hidden details. If you do not know something, " +
+                        "say so and ask a brief clarifying question. " +
+                        (imageUrls.length
+                            ? "For image messages, return only a JSON object with string fields " +
+                              '"reply" and "productSearchTerms". Put the image description and answer in ' +
+                              '"reply". Put concise product keywords based only on visible details in ' +
+                              '"productSearchTerms"; use an empty string if no product is identifiable. ' +
+                              "Do not claim an exact match from the image."
+                            : "Keep your reply under 1000 characters.")
+                }
+            ]
+        },
+        contents: [{ role: "user", parts: userParts }]
+    };
+
+    if (imageUrls.length) {
+        requestBody.generationConfig = { responseMimeType: "application/json" };
+    }
+
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GOOGLE_AI_STUDIO_MODEL)}:generateContent`,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": GOOGLE_AI_STUDIO_API_KEY
+                },
+                signal: AbortSignal.timeout(60000),
+                body: JSON.stringify(requestBody)
+            }
+        );
+
+        if (response.ok) {
+            break;
+        }
+
+        const errorDetails = await response.text();
+        const retryableStatus = [429, 500, 502, 503, 504].includes(response.status);
+        if (attempt === 0 && retryableStatus) {
+            console.warn(`Google AI Studio returned ${response.status}; retrying once.`);
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            continue;
+        }
+
+        throw new Error(`Google AI Studio request failed (${response.status}): ${errorDetails}`);
+    }
+
+    const result = await response.json();
+    const reply = result.candidates?.[0]?.content?.parts
+        ?.filter(part => typeof part.text === "string" && !part.thought)
+        .map(part => part.text)
+        .join("")
+        .trim();
+
+    if (!reply) {
+        throw new Error("Google AI Studio returned an empty reply or blocked the request.");
+    }
+
+    if (imageUrls.length) {
+        return parseImageAnalysis(reply);
+    }
+
+    return { reply: Array.from(reply).slice(0, 1000).join(""), productSearchTerms: "" };
 }
 
 async function generateOpenRouterReply(messageText, imageUrls) {
