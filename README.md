@@ -19,11 +19,11 @@ OpenRouter is available as an alternative provider.
    `AI_PROVIDER=openrouter` with its corresponding API key and model as an
    alternative, or `AI_PROVIDER=static` for a fixed reply. API access and
    usage limits depend on Google's current plan and availability.
-4. Image replies include a Myntra search URL in the message and a clickable
-   **Shop on Myntra** button, based on product keywords inferred from the image.
-   The URL is sent as plain text (Instagram may linkify it automatically); the
-   button remains the reliable clickable option. It is not a guaranteed exact
-   product match and does not require Myntra API credentials.
+4. For identifiable products in images, replies include an Amazon India search
+   URL and a clickable **Search Amazon** button based on visible product
+   keywords. The link is a normal, non-affiliate search URL and needs no Amazon
+   account, API key, or affiliate tag. It opens search results rather than
+   verifying an exact listing; exact product matches cannot be guaranteed.
 5. Configure your Meta app's Instagram Messaging API and subscribe its webhook
    to message events. The Instagram account must meet Meta's messaging
    requirements, and the access token must have the messaging permission

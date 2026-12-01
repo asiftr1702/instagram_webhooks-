@@ -180,10 +180,10 @@ async function processInstagramWebhook(payload) {
                 }
 
                 try {
-                    const myntraUrl = productSearchTerms
-                        ? createMyntraSearchUrl(productSearchTerms)
+                    const amazonUrl = productSearchTerms
+                        ? createAmazonSearchUrl(productSearchTerms)
                         : undefined;
-                    await sendInstagramReply(entry.id, message.sender.id, reply, myntraUrl);
+                    await sendInstagramReply(entry.id, message.sender.id, reply, amazonUrl);
                     console.log("Instagram DM reply sent.");
                 } catch (error) {
                     console.error(`Could not reply to Instagram sender ${message.sender.id}:`, error);
@@ -432,8 +432,8 @@ function parseImageAnalysis(responseText) {
     };
 }
 
-function createMyntraSearchUrl(searchTerms) {
-    return `https://www.myntra.com/search?rawQuery=${encodeURIComponent(searchTerms.slice(0, 100))}`;
+function createAmazonSearchUrl(searchTerms) {
+    return `https://www.amazon.in/s?k=${encodeURIComponent(searchTerms.slice(0, 100))}`;
 }
 
 async function fetchInstagramImageDataUrl(imageUrl) {
@@ -589,7 +589,7 @@ async function generateOllamaReply(messageText) {
 }
 */
 
-async function sendInstagramReply(accountId, recipientId, text, myntraUrl) {
+async function sendInstagramReply(accountId, recipientId, text, amazonUrl) {
     if (!INSTAGRAM_ACCESS_TOKEN) {
         throw new Error("INSTAGRAM_ACCESS_TOKEN is not configured.");
     }
@@ -599,8 +599,8 @@ async function sendInstagramReply(accountId, recipientId, text, myntraUrl) {
     }
 
     let message = { text };
-    if (myntraUrl) {
-        const linkText = `Shop on Myntra: ${myntraUrl}`;
+    if (amazonUrl) {
+        const linkText = `Search Amazon: ${amazonUrl}`;
         const linkTextLength = Array.from(linkText).length + 2;
         const templateText =
             linkTextLength <= 640
@@ -613,7 +613,7 @@ async function sendInstagramReply(accountId, recipientId, text, myntraUrl) {
                 payload: {
                     template_type: "button",
                     text: templateText,
-                    buttons: [{ type: "web_url", url: myntraUrl, title: "Shop on Myntra" }]
+                    buttons: [{ type: "web_url", url: amazonUrl, title: "Search Amazon" }]
                 }
             }
         };
