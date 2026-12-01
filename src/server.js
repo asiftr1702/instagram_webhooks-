@@ -177,12 +177,11 @@ async function processInstagramWebhook(payload) {
                     reply = imageUrls.length > 0 ? IMAGE_ERROR_REPLY : REPLY_ERROR_TEXT;
                 }
 
-                if (productSearchTerms) {
-                    reply = appendLink(reply, "Search Myntra", createMyntraSearchUrl(productSearchTerms));
-                }
-
                 try {
-                    await sendInstagramReply(entry.id, message.sender.id, reply);
+                    const myntraUrl = productSearchTerms
+                        ? createMyntraSearchUrl(productSearchTerms)
+                        : undefined;
+                    await sendInstagramReply(entry.id, message.sender.id, reply, myntraUrl);
                     console.log("Instagram DM reply sent.");
                 } catch (error) {
                     console.error(`Could not reply to Instagram sender ${message.sender.id}:`, error);
@@ -338,12 +337,6 @@ function createMyntraSearchUrl(searchTerms) {
     return `https://www.myntra.com/search?q=${encodeURIComponent(searchTerms.slice(0, 100))}`;
 }
 
-function appendLink(reply, label, url) {
-    const formattedSuffix = `\n\n${label}:\n${url}`;
-    const replyBudget = Math.max(0, 1000 - Array.from(formattedSuffix).length);
-    return `${Array.from(reply).slice(0, replyBudget).join("")}${formattedSuffix}`;
-}
-
 async function fetchInstagramImageDataUrl(imageUrl) {
     let url = new URL(imageUrl);
 
@@ -497,7 +490,7 @@ async function generateOllamaReply(messageText) {
 }
 */
 
-async function sendInstagramReply(accountId, recipientId, text) {
+async function sendInstagramReply(accountId, recipientId, text, myntraUrl) {
     if (!INSTAGRAM_ACCESS_TOKEN) {
         throw new Error("INSTAGRAM_ACCESS_TOKEN is not configured.");
     }
@@ -505,6 +498,19 @@ async function sendInstagramReply(accountId, recipientId, text) {
     if (!META_GRAPH_API_VERSION || !/^v\d+\.\d+$/.test(META_GRAPH_API_VERSION)) {
         throw new Error("Set META_GRAPH_API_VERSION to a currently supported Meta Graph API version.");
     }
+
+    const message = myntraUrl
+        ? {
+              attachment: {
+                  type: "template",
+                  payload: {
+                      template_type: "button",
+                      text: Array.from(text).slice(0, 640).join(""),
+                      buttons: [{ type: "web_url", url: myntraUrl, title: "Shop on Myntra" }]
+                  }
+              }
+          }
+        : { text };
 
     const response = await fetch(
         `${META_GRAPH_API_BASE_URL}/${META_GRAPH_API_VERSION}/${encodeURIComponent(accountId)}/messages`,
@@ -517,7 +523,7 @@ async function sendInstagramReply(accountId, recipientId, text) {
             signal: AbortSignal.timeout(30000),
             body: JSON.stringify({
                 recipient: { id: recipientId },
-                message: { text }
+                message
             })
         }
     );

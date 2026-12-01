@@ -17,9 +17,9 @@ Instagram Messaging API. OpenAI and Ollama code is retained but commented out.
    `OPENROUTER_MODEL=openrouter/free` to let OpenRouter choose an available free
    model. You can set `AI_PROVIDER=static` to use the fixed reply instead. Free
    model availability and limits are determined by OpenRouter.
-4. Image replies include a Myntra search link based on product keywords
-   inferred from the image. The link opens search results; it is not a
-   guaranteed exact product match and does not require Myntra API credentials.
+4. Image replies include a clickable **Shop on Myntra** button based on product
+   keywords inferred from the image. The button opens search results; it is not
+   a guaranteed exact product match and does not require Myntra API credentials.
 5. Configure your Meta app's Instagram Messaging API and subscribe its webhook
    to message events. The Instagram account must meet Meta's messaging
    requirements, and the access token must have the messaging permission
