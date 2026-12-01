@@ -499,18 +499,26 @@ async function sendInstagramReply(accountId, recipientId, text, myntraUrl) {
         throw new Error("Set META_GRAPH_API_VERSION to a currently supported Meta Graph API version.");
     }
 
-    const message = myntraUrl
-        ? {
-              attachment: {
-                  type: "template",
-                  payload: {
-                      template_type: "button",
-                      text: Array.from(text).slice(0, 640).join(""),
-                      buttons: [{ type: "web_url", url: myntraUrl, title: "Shop on Myntra" }]
-                  }
-              }
-          }
-        : { text };
+    let message = { text };
+    if (myntraUrl) {
+        const linkText = `Shop on Myntra: ${myntraUrl}`;
+        const linkTextLength = Array.from(linkText).length + 2;
+        const templateText =
+            linkTextLength <= 640
+                ? `${Array.from(text).slice(0, 640 - linkTextLength).join("")}\n\n${linkText}`
+                : Array.from(text).slice(0, 640).join("");
+
+        message = {
+            attachment: {
+                type: "template",
+                payload: {
+                    template_type: "button",
+                    text: templateText,
+                    buttons: [{ type: "web_url", url: myntraUrl, title: "Shop on Myntra" }]
+                }
+            }
+        };
+    }
 
     const response = await fetch(
         `${META_GRAPH_API_BASE_URL}/${META_GRAPH_API_VERSION}/${encodeURIComponent(accountId)}/messages`,
