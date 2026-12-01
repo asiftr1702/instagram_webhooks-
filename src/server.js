@@ -13,6 +13,9 @@ const META_GRAPH_API_VERSION = process.env.META_GRAPH_API_VERSION;
 const META_GRAPH_API_BASE_URL = (
     process.env.META_GRAPH_API_BASE_URL || "https://graph.facebook.com"
 ).replace(/\/$/, "");
+const AUTO_REPLY_TEXT = "Thanks for your message! We’ll get back to you soon.";
+
+/*
 const AI_PROVIDER = (process.env.AI_PROVIDER || "openai").trim().toLowerCase();
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
@@ -22,6 +25,7 @@ const AI_SYSTEM_PROMPT =
     "You are a helpful assistant replying to an Instagram direct message. " +
     "Be friendly, concise, and conversational. Use only information you know; " +
     "if you do not know something, ask a brief clarifying question. Keep the reply under 1000 characters.";
+*/
 
 // Keep the original request body for signature validation.
 app.use(
@@ -133,8 +137,7 @@ async function processInstagramWebhook(payload) {
                 });
 
                 try {
-                    const reply = await generateReply(message.message.text);
-                    await sendInstagramReply(entry.id, message.sender.id, reply);
+                    await sendInstagramReply(entry.id, message.sender.id, AUTO_REPLY_TEXT);
                     console.log("Instagram DM reply sent.");
                 } catch (error) {
                     console.error(`Could not reply to Instagram sender ${message.sender.id}:`, error);
@@ -152,6 +155,7 @@ async function processInstagramWebhook(payload) {
     }
 }
 
+/*
 async function generateReply(messageText) {
     let reply;
 
@@ -236,6 +240,7 @@ async function generateOllamaReply(messageText) {
 
     return reply.trim();
 }
+*/
 
 async function sendInstagramReply(accountId, recipientId, text) {
     if (!INSTAGRAM_ACCESS_TOKEN) {
@@ -270,6 +275,5 @@ async function sendInstagramReply(accountId, recipientId, text) {
 
 app.listen(PORT, () => {
     console.log(`Instagram Webhook Server running on port ${PORT}`);
-    console.log(`AI provider: ${AI_PROVIDER}`);
     console.log(`Webhook URL: http://localhost:${PORT}/webhook/instagram`);
 });
